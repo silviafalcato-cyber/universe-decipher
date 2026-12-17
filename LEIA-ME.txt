@@ -10,3 +10,8 @@ COMO OBTER O APK (sem instalar nada no PC)
 6. Ao abrir, aceita a permissao do microfone.
 
 Se a compilacao falhar: abre a execucao com a cruz vermelha e copia a mensagem de erro para o Claude.
+
+PALAVRAS
+assets/palavras_pt.txt vem da lista de palavras do portugues de jfoclpf/words-pt (licenca GPL-3.0),
+baseada no trabalho da Universidade do Minho (natura.di.uminho.pt). Para uso pessoal. Se fores
+distribuir a app a outras pessoas, confirma as licencas dessa lista.

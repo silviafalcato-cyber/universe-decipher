@@ -127,6 +127,22 @@ class _PrincipalState extends State<Principal> {
   String estado = 'Toca em Iniciar', frase = '';
   String langOuvir = 'pt-PT', langDestino = 'en-US';
   Ev? destaque;
+  List<String> dicionario = [];
+  bool usarDicionario = true;
+
+  @override
+  void initState() {
+    super.initState();
+    carregarDicionario();
+  }
+
+  Future<void> carregarDicionario() async {
+    try {
+      final txt = await rootBundle.loadString('assets/palavras_pt.txt');
+      final l = txt.split('\n')..removeWhere((x) => x.isEmpty);
+      if (mounted) setState(() => dicionario = l);
+    } catch (_) {}
+  }
 
   int indice(double v, int n) => (v.abs() * 1e6).floor() % n;
 
@@ -213,9 +229,19 @@ class _PrincipalState extends State<Principal> {
       return;
     }
     if (DateTime.now().difference(ultimaFrase).inSeconds < 4) return;
-    final f = '${sujeitos[indice(e[0], sujeitos.length)]} '
-        '${verbos[indice(e[1], verbos.length)]} '
-        '${complementos[indice(e[2], complementos.length)]}';
+    String f;
+    if (usarDicionario && dicionario.isNotEmpty) {
+      // uma palavra de todo o dicionário, escolhida só pelas leituras do sensor
+      var h = 0;
+      for (final v in e) {
+        h = (h * 1000003 + (v.abs() * 1e6).floor()) & 0x7fffffffffff;
+      }
+      f = dicionario[h % dicionario.length];
+    } else {
+      f = '${sujeitos[indice(e[0], sujeitos.length)]} '
+          '${verbos[indice(e[1], verbos.length)]} '
+          '${complementos[indice(e[2], complementos.length)]}';
+    }
     ultimaFrase = DateTime.now();
     registar('magnetico', f, valor: e[2], suspeito: suspeito);
     setState(() => frase = f);
@@ -401,6 +427,14 @@ class _PrincipalState extends State<Principal> {
           Text('Sensibilidade: ${limiar.toStringAsFixed(1)} (menor = mais sensível)',
               style: const TextStyle(color: Colors.white70, fontSize: 13)),
           Slider(value: limiar, min: 0.5, max: 5, onChanged: (v) => setState(() => limiar = v)),
+          SwitchListTile(
+            title: const Text('Dicionário completo (palavras soltas)'),
+            subtitle: Text(dicionario.isEmpty
+                ? 'A carregar palavras...'
+                : '${dicionario.length} palavras em português'),
+            value: usarDicionario,
+            onChanged: (v) => setState(() => usarDicionario = v),
+          ),
           SwitchListTile(
             title: const Text('Sessão de controlo (regista, mas não fala)'),
             value: controlo,
