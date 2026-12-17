@@ -1,0 +1,41 @@
+name: Build iOS (IPA sem assinatura)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Criar a parte iOS do projeto
+        run: flutter create --platforms=ios --project-name universe_decipher --org pt.codigosdaalma .
+
+      - name: Permissoes no iPhone
+        run: |
+          P=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Para ouvir e transcrever a tua voz." $P
+          /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string Para transcrever o que dizes." $P
+          /usr/libexec/PlistBuddy -c "Add :NSMotionUsageDescription string Para medir o campo magnetico e o movimento." $P
+
+      - run: flutter pub get
+
+      - name: Compilar sem assinatura
+        run: flutter build ios --release --no-codesign
+
+      - name: Criar o IPA
+        run: |
+          mkdir Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -qr UniverseDecipher.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universe-decipher-ipa
+          path: UniverseDecipher.ipa
