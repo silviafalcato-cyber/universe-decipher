@@ -263,6 +263,34 @@ class _PrincipalState extends State<Principal> {
   bool aCalibrar = false, aEscutar = false, controlo = false;
   bool aOuvir = false, traduzirAuto = true;
   double limiar = 2.0, magUt = 0, mov = 0;
+  double vozVel = 0.4, vozTom = 1.0;
+  String? vozNome;
+  List<String> vozesPt = [];
+
+  Future<void> carregarVozes() async {
+    try {
+      final r = await tts.getVoices as List;
+      final l = <String>[];
+      for (final v in r) {
+        final m = Map<String, dynamic>.from(v as Map);
+        final loc = (m['locale'] ?? '').toString().replaceAll('_', '-').toLowerCase();
+        if (loc.startsWith('pt')) l.add(m['name'].toString());
+      }
+      l.sort();
+      if (mounted) setState(() => vozesPt = l);
+    } catch (_) {}
+  }
+
+  Future<void> aplicarVoz() async {
+    await tts.setLanguage('pt-PT');
+    await tts.setSpeechRate(vozVel);
+    await tts.setPitch(vozTom);
+    if (vozNome != null) {
+      final loc = vozNome!.toLowerCase().contains('br') ? 'pt-BR' : 'pt-PT';
+      await tts.setVoice({'name': vozNome!, 'locale': loc});
+    }
+  }
+
   DateTime ultimaFrase = DateTime(2000), ultimoMov = DateTime(2000), ultUi = DateTime(2000);
   String estado = 'Toca em Iniciar', frase = '';
   String langOuvir = 'pt-PT', langDestino = 'en-US';
@@ -328,9 +356,8 @@ class _PrincipalState extends State<Principal> {
   // ---------------- Sentir ----------------
   Future<void> iniciar() async {
     if (aCalibrar || aEscutar) return;
-    await tts.setLanguage('pt-PT');
-    await tts.setSpeechRate(0.4);
-    await tts.setPitch(0.8);
+    await carregarVozes();
+    await aplicarVoz();
 
     mag.reset(); acc.reset(); entropia.clear(); bruto.clear();
     setState(() { aCalibrar = true; estado = 'A medir o ambiente (8 s)... deixa o telemóvel imóvel'; });
@@ -842,6 +869,25 @@ class _PrincipalState extends State<Principal> {
           Text('Sensibilidade: ${limiar.toStringAsFixed(1)} (menor = mais sensível)',
               style: const TextStyle(color: Colors.white70, fontSize: 13)),
           Slider(value: limiar, min: 0.5, max: 5, onChanged: (v) => setState(() => limiar = v)),
+          ExpansionTile(
+            title: const Text('Voz'),
+            subtitle: const Text('Escolher voz, velocidade e tom'),
+            children: [
+              if (vozesPt.isNotEmpty)
+                DropdownButton<String>(
+                  isExpanded: true,
+                  hint: const Text('Voz do telemóvel'),
+                  value: vozesPt.contains(vozNome) ? vozNome : null,
+                  items: [for (final v in vozesPt) DropdownMenuItem(value: v, child: Text(v, overflow: TextOverflow.ellipsis))],
+                  onChanged: (v) async { setState(() => vozNome = v); await aplicarVoz(); tts.speak('Estou a ouvir'); },
+                ),
+              Text('Velocidade: ${vozVel.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white70, fontSize: 13)),
+              Slider(value: vozVel, min: 0.2, max: 0.8, onChanged: (v) => setState(() => vozVel = v), onChangeEnd: (_) => aplicarVoz()),
+              Text('Tom: ${vozTom.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white70, fontSize: 13)),
+              Slider(value: vozTom, min: 0.5, max: 1.5, onChanged: (v) => setState(() => vozTom = v), onChangeEnd: (_) => aplicarVoz()),
+              TextButton(onPressed: () { aplicarVoz().then((_) => tts.speak('Estou a ouvir')); }, child: const Text('Testar voz')),
+            ],
+          ),
           SwitchListTile(
             title: const Text('Visor com câmara'),
             subtitle: const Text('Imagem em direto com filtros e deteção de movimento'),
