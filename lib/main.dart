@@ -130,6 +130,12 @@ class _PrincipalState extends State<Principal> {
   List<String> dicionario = [];
   List<String> nomes = [];
   bool usarDicionario = true, incluirNomes = true;
+  int palavrasPorFrase = 1;
+  final buffer = <String>[];
+  bool bufSuspeito = false;
+  double bufValor = 0;
+  Timer? timerBuffer;
+  DateTime ultimaPalavra = DateTime(2000);
 
   @override
   void initState() {
@@ -234,7 +240,9 @@ class _PrincipalState extends State<Principal> {
       registar('magnetico', 'Anomalia magnética (controlo)', valor: e[2], suspeito: suspeito);
       return;
     }
-    if (DateTime.now().difference(ultimaFrase).inSeconds < 4) return;
+    final multi = usarDicionario && dicionario.isNotEmpty && palavrasPorFrase > 1;
+    if (!multi && DateTime.now().difference(ultimaFrase).inSeconds < 4) return;
+    if (multi && DateTime.now().difference(ultimaPalavra).inMilliseconds < 800) return;
     String f;
     if (usarDicionario && dicionario.isNotEmpty) {
       // uma palavra de todo o dicionário, escolhida só pelas leituras do sensor
@@ -252,8 +260,37 @@ class _PrincipalState extends State<Principal> {
           '${verbos[indice(e[1], verbos.length)]} '
           '${complementos[indice(e[2], complementos.length)]}';
     }
+    if (!multi) {
+      emitir(f, e[2], suspeito);
+      return;
+    }
+    // várias palavras: junta-as numa frase quando chegam todas, ou passados 8 s
+    ultimaPalavra = DateTime.now();
+    buffer.add(f);
+    bufSuspeito = bufSuspeito || suspeito;
+    bufValor = e[2];
+    timerBuffer?.cancel();
+    if (buffer.length >= palavrasPorFrase) {
+      emitirBuffer();
+    } else {
+      timerBuffer = Timer(const Duration(seconds: 8), emitirBuffer);
+    }
+  }
+
+  void emitirBuffer() {
+    timerBuffer?.cancel();
+    if (buffer.isEmpty) return;
+    final f = buffer.join(' ');
+    final s = bufSuspeito;
+    final v = bufValor;
+    buffer.clear();
+    bufSuspeito = false;
+    emitir(f, v, s);
+  }
+
+  void emitir(String f, double valor, bool suspeito) {
     ultimaFrase = DateTime.now();
-    registar('magnetico', f, valor: e[2], suspeito: suspeito);
+    registar('magnetico', f, valor: valor, suspeito: suspeito);
     setState(() => frase = f);
     if (!suspeito) tts.speak(f); // se o telemóvel mexeu, não diz nada
   }
@@ -262,6 +299,8 @@ class _PrincipalState extends State<Principal> {
     subMag?.cancel(); subMag = null;
     subAcc?.cancel(); subAcc = null;
     timerBruto?.cancel(); timerBruto = null;
+    timerBuffer?.cancel();
+    buffer.clear();
     tts.stop();
     pararVoz();
     if (!mounted) return;
@@ -451,6 +490,17 @@ class _PrincipalState extends State<Principal> {
             value: incluirNomes,
             onChanged: (v) => setState(() => incluirNomes = v),
           ),
+          if (usarDicionario) ...[
+            Text('Palavras por frase: $palavrasPorFrase',
+                style: const TextStyle(color: Colors.white70, fontSize: 13)),
+            Slider(
+              value: palavrasPorFrase.toDouble(),
+              min: 1,
+              max: 6,
+              divisions: 5,
+              onChanged: (v) => setState(() => palavrasPorFrase = v.round()),
+            ),
+          ],
           SwitchListTile(
             title: const Text('Sessão de controlo (regista, mas não fala)'),
             value: controlo,
