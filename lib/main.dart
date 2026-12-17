@@ -128,7 +128,8 @@ class _PrincipalState extends State<Principal> {
   String langOuvir = 'pt-PT', langDestino = 'en-US';
   Ev? destaque;
   List<String> dicionario = [];
-  bool usarDicionario = true;
+  List<String> nomes = [];
+  bool usarDicionario = true, incluirNomes = true;
 
   @override
   void initState() {
@@ -141,6 +142,11 @@ class _PrincipalState extends State<Principal> {
       final txt = await rootBundle.loadString('assets/palavras_pt.txt');
       final l = txt.split('\n')..removeWhere((x) => x.isEmpty);
       if (mounted) setState(() => dicionario = l);
+    } catch (_) {}
+    try {
+      final txt = await rootBundle.loadString('assets/nomes_pt.txt');
+      final l = txt.split('\n')..removeWhere((x) => x.isEmpty);
+      if (mounted) setState(() => nomes = l);
     } catch (_) {}
   }
 
@@ -236,7 +242,11 @@ class _PrincipalState extends State<Principal> {
       for (final v in e) {
         h = (h * 1000003 + (v.abs() * 1e6).floor()) & 0x7fffffffffff;
       }
-      f = dicionario[h % dicionario.length];
+      if (incluirNomes && nomes.isNotEmpty && h % 5 == 0) {
+        f = nomes[(h ~/ 5) % nomes.length]; // cerca de 1 em cada 5 é um nome
+      } else {
+        f = dicionario[h % dicionario.length];
+      }
     } else {
       f = '${sujeitos[indice(e[0], sujeitos.length)]} '
           '${verbos[indice(e[1], verbos.length)]} '
@@ -434,6 +444,12 @@ class _PrincipalState extends State<Principal> {
                 : '${dicionario.length} palavras em português'),
             value: usarDicionario,
             onChanged: (v) => setState(() => usarDicionario = v),
+          ),
+          SwitchListTile(
+            title: const Text('Incluir nomes (pessoas e lugares)'),
+            subtitle: Text('${nomes.length} nomes, cerca de 1 em cada 5 palavras'),
+            value: incluirNomes,
+            onChanged: (v) => setState(() => incluirNomes = v),
           ),
           SwitchListTile(
             title: const Text('Sessão de controlo (regista, mas não fala)'),
