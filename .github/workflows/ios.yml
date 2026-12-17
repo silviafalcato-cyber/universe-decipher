@@ -23,6 +23,8 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Para ouvir e transcrever a tua voz." $P
           /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string Para transcrever o que dizes." $P
           /usr/libexec/PlistBuddy -c "Add :NSMotionUsageDescription string Para medir o campo magnetico e o movimento." $P
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" $P
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" $P
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string Para mostrar a imagem da camara e detetar movimento." $P
 
       - run: flutter pub get

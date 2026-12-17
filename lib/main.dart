@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -139,6 +141,106 @@ class Ev {
       };
 }
 
+// ---------------- Sons sem palavras (gerados no telemóvel) ----------------
+class Biquad {
+  double b0 = 0, b1 = 0, b2 = 0, a1 = 0, a2 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  Biquad.passaBanda(double f, double q, int sr) {
+    final w0 = 2 * pi * f / sr;
+    final alpha = sin(w0) / (2 * q);
+    final a0 = 1 + alpha;
+    b0 = alpha / a0;
+    b2 = -alpha / a0;
+    a1 = -2 * cos(w0) / a0;
+    a2 = (1 - alpha) / a0;
+  }
+  double processar(double x) {
+    final y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = x; y2 = y1; y1 = y;
+    return y;
+  }
+}
+
+Uint8List paraWav(List<double> s, int sr) {
+  final n = s.length;
+  final b = ByteData(44 + n * 2);
+  void txt(int o, String t) {
+    for (var i = 0; i < t.length; i++) { b.setUint8(o + i, t.codeUnitAt(i)); }
+  }
+  txt(0, 'RIFF');
+  b.setUint32(4, 36 + n * 2, Endian.little);
+  txt(8, 'WAVE');
+  txt(12, 'fmt ');
+  b.setUint32(16, 16, Endian.little);
+  b.setUint16(20, 1, Endian.little);
+  b.setUint16(22, 1, Endian.little);
+  b.setUint32(24, sr, Endian.little);
+  b.setUint32(28, sr * 2, Endian.little);
+  b.setUint16(32, 2, Endian.little);
+  b.setUint16(34, 16, Endian.little);
+  txt(36, 'data');
+  b.setUint32(40, n * 2, Endian.little);
+  for (var i = 0; i < n; i++) {
+    b.setInt16(44 + i * 2, (s[i].clamp(-1.0, 1.0) * 32767).round(), Endian.little);
+  }
+  return b.buffer.asUint8List();
+}
+
+// banco: 0 ruído, 1 vogais, 2 FM. A semente vem das leituras dos sensores.
+Uint8List gerarFragmento(int banco, int seed, int ms) {
+  const sr = 22050;
+  final n = sr * ms ~/ 1000;
+  final s = List<double>.filled(n, 0);
+  var lcg = seed | 1;
+  double ruido() {
+    lcg = (lcg * 1103515245 + 12345) & 0x7fffffff;
+    return lcg / 0x3fffffff - 1;
+  }
+  double sel(int bits, int mod) => ((seed >> bits) % mod).toDouble();
+
+  if (banco == 0) {
+    final f = 300 + sel(0, 3700);
+    final q = 1 + sel(5, 6);
+    final bp = Biquad.passaBanda(f, q, sr);
+    for (var i = 0; i < n; i++) { s[i] = bp.processar(ruido()) * 4; }
+  } else if (banco == 1) {
+    const formantes = [
+      [800.0, 1200.0, 2500.0], [500.0, 1800.0, 2600.0], [300.0, 2300.0, 3000.0],
+      [500.0, 1000.0, 2500.0], [300.0, 800.0, 2300.0],
+    ];
+    final fm = formantes[(seed >> 3) % formantes.length];
+    final f0 = 90 + sel(7, 130);
+    final bps = [for (final f in fm) Biquad.passaBanda(f, 8, sr)];
+    const ganho = [1.0, 0.6, 0.3];
+    var fase = 0.0;
+    for (var i = 0; i < n; i++) {
+      fase += f0 / sr;
+      fase -= fase.floorToDouble();
+      final dente = 2 * fase - 1;
+      var y = 0.0;
+      for (var k = 0; k < 3; k++) { y += bps[k].processar(dente) * ganho[k]; }
+      s[i] = y * 3;
+    }
+  } else {
+    final fc = 200 + sel(2, 2800);
+    final fmod = 20 + sel(9, 200);
+    final prof = 50 + sel(12, 400);
+    for (var i = 0; i < n; i++) {
+      final t = i / sr;
+      s[i] = 0.6 * sin(2 * pi * fc * t + prof / fmod * sin(2 * pi * fmod * t));
+    }
+  }
+
+  var pico = 0.0;
+  for (final v in s) { if (v.abs() > pico) pico = v.abs(); }
+  if (pico < 1e-6) pico = 1;
+  for (var i = 0; i < n; i++) {
+    final t = i / n;
+    final env = t < 0.15 ? t / 0.15 : (t > 0.7 ? (1 - t) / 0.3 : 1.0);
+    s[i] = s[i] / pico * 0.8 * env;
+  }
+  return paraWav(s, sr);
+}
+
 class Principal extends StatefulWidget {
   const Principal({super.key});
   @override
@@ -174,6 +276,14 @@ class _PrincipalState extends State<Principal> {
   double bufValor = 0;
   Timer? timerBuffer;
   DateTime ultimaPalavra = DateTime(2000);
+
+  // sons sem palavras e rádio
+  final player = AudioPlayer();
+  Timer? timerVarrimento;
+  List<String> estacoes = [];
+  int fonteSom = 0; // 0 desligado, 1 ruído, 2 vogais, 3 FM, 4 rádio da internet
+  double fragMs = 300, secRadio = 2.5;
+  bool ocupado = false, falarPalavras = true;
 
   // câmara
   CameraController? cam;
@@ -254,6 +364,7 @@ class _PrincipalState extends State<Principal> {
       estado = controlo ? 'À escuta (sessão de controlo)...' : 'À escuta...';
     });
     registar('sistema', 'Ambiente medido: ${mag.media.toStringAsFixed(1)} µT');
+    iniciarVarrimento();
   }
 
   void atualizarUi() {
@@ -340,7 +451,7 @@ class _PrincipalState extends State<Principal> {
     ultimaFrase = DateTime.now();
     registar('magnetico', f, valor: valor, suspeito: suspeito);
     setState(() => frase = f);
-    if (!suspeito) tts.speak(f); // se o telemóvel mexeu, não diz nada
+    if (!suspeito && falarPalavras) tts.speak(f); // se o telemóvel mexeu, não diz nada
   }
 
   void parar() {
@@ -349,6 +460,7 @@ class _PrincipalState extends State<Principal> {
     timerBruto?.cancel(); timerBruto = null;
     timerBuffer?.cancel();
     buffer.clear();
+    pararVarrimento();
     tts.stop();
     pararVoz();
     if (!mounted) return;
@@ -446,7 +558,65 @@ class _PrincipalState extends State<Principal> {
     stt.cancel();
     timerBuffer?.cancel();
     cam?.dispose();
+    timerVarrimento?.cancel();
+    player.dispose();
     super.dispose();
+  }
+
+  // ---------------- Sons sem palavras e rádio ----------------
+  int semente() =>
+      (((magUt.abs() * 1e6).floor() * 31) ^ ((mov.abs() * 1e6).floor() << 7)) & 0x7fffffff;
+
+  Future<void> carregarEstacoes() async {
+    if (estacoes.isNotEmpty) return;
+    try {
+      final r = await http
+          .get(Uri.parse(
+              'https://de1.api.radio-browser.info/json/stations/search?limit=200&hidebroken=true&order=clickcount&reverse=true&codec=MP3'))
+          .timeout(const Duration(seconds: 15));
+      final l = jsonDecode(r.body) as List;
+      estacoes = l
+          .map((e) => (e['url_resolved'] ?? '').toString())
+          .where((u) => u.startsWith('http'))
+          .toList();
+    } catch (_) {
+      if (mounted) setState(() => estado = 'Sem ligação para obter as rádios.');
+    }
+  }
+
+  Future<void> iniciarVarrimento() async {
+    pararVarrimento();
+    if (fonteSom == 0 || !aEscutar) return;
+    if (fonteSom == 4) await carregarEstacoes();
+    if (!aEscutar || fonteSom == 0) return;
+    final ms = fonteSom == 4 ? (secRadio * 1000).round() : fragMs.round();
+    timerVarrimento = Timer.periodic(Duration(milliseconds: ms), (_) => tickVarrimento());
+    registar('sistema', 'Varrimento ligado: ${['', 'ruído', 'vogais', 'FM', 'rádio da internet'][fonteSom]}');
+  }
+
+  void pararVarrimento() {
+    timerVarrimento?.cancel();
+    timerVarrimento = null;
+    try { player.stop(); } catch (_) {}
+  }
+
+  Future<void> tickVarrimento() async {
+    if (ocupado) return;
+    ocupado = true;
+    try {
+      final seed = semente();
+      if (fonteSom == 4) {
+        if (estacoes.isEmpty) return;
+        await player.play(UrlSource(estacoes[seed % estacoes.length]));
+      } else {
+        final bytes = gerarFragmento(fonteSom - 1, seed, fragMs.round());
+        await player.stop();
+        await player.play(BytesSource(bytes));
+      }
+    } catch (_) {
+    } finally {
+      ocupado = false;
+    }
   }
 
   // ---------------- Câmara ----------------
@@ -679,6 +849,55 @@ class _PrincipalState extends State<Principal> {
             onChanged: (v) => v ? ligarCamera() : desligarCamera(),
           ),
           visor(),
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(10)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Sons e rádio (sem palavras)',
+                  style: TextStyle(color: Colors.white54, fontSize: 12)),
+              DropdownButton<int>(
+                value: fonteSom,
+                isExpanded: true,
+                underline: const SizedBox(),
+                dropdownColor: Colors.grey[900],
+                items: const [
+                  DropdownMenuItem(value: 0, child: Text('Desligado')),
+                  DropdownMenuItem(value: 1, child: Text('Sons gerados: ruído')),
+                  DropdownMenuItem(value: 2, child: Text('Sons gerados: vogais')),
+                  DropdownMenuItem(value: 3, child: Text('Sons gerados: FM')),
+                  DropdownMenuItem(value: 4, child: Text('Rádio da internet (varrimento)')),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() => fonteSom = v);
+                  if (aEscutar) { iniciarVarrimento(); }
+                },
+              ),
+              if (fonteSom == 4) ...[
+                Text('Mudar de estação a cada ${secRadio.toStringAsFixed(1)} s',
+                    style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                Slider(
+                  value: secRadio, min: 1, max: 8,
+                  onChanged: (v) => setState(() => secRadio = v),
+                  onChangeEnd: (_) { if (aEscutar) iniciarVarrimento(); },
+                ),
+              ] else if (fonteSom != 0) ...[
+                Text('Duração de cada fragmento: ${fragMs.round()} ms',
+                    style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                Slider(
+                  value: fragMs, min: 150, max: 1200,
+                  onChanged: (v) => setState(() => fragMs = v),
+                  onChangeEnd: (_) { if (aEscutar) iniciarVarrimento(); },
+                ),
+              ],
+            ]),
+          ),
+          SwitchListTile(
+            title: const Text('Dizer as palavras em voz alta'),
+            value: falarPalavras,
+            onChanged: (v) => setState(() => falarPalavras = v),
+          ),
           SwitchListTile(
             title: const Text('Dicionário completo (palavras soltas)'),
             subtitle: Text(dicionario.isEmpty
