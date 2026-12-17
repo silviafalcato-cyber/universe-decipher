@@ -34,6 +34,22 @@ jobs:
           fi
           cat $M
 
+      - name: Desligar a analise lint (bug do plugin da camara)
+        run: |
+          F=android/build.gradle.kts
+          [ -f "$F" ] || F=android/build.gradle
+          cat >> "$F" << 'EOT'
+
+          subprojects {
+              tasks.configureEach {
+                  if (name.startsWith("lintVital") || name.startsWith("lintAnalyze")) {
+                      enabled = false
+                  }
+              }
+          }
+          EOT
+          tail -12 "$F"
+
       - run: flutter pub get
 
       - name: Compilar APK
