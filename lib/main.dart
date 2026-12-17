@@ -485,6 +485,19 @@ class _PrincipalState extends State<Principal> {
     try { await c?.dispose(); } catch (_) {}
   }
 
+  // Visão noturna: além da cor, sobe a exposição da câmara ao máximo (mais luz real)
+  Future<void> aplicarExposicao(int filtro) async {
+    final c = cam;
+    if (c == null) return;
+    try {
+      if (filtro == 1) {
+        await c.setExposureOffset(await c.getMaxExposureOffset());
+      } else {
+        await c.setExposureOffset(0);
+      }
+    } catch (_) {}
+  }
+
   void aoFrame(CameraImage img) {
     final agora = DateTime.now();
     if (agora.difference(ultFrame).inMilliseconds < 150) return;
@@ -570,7 +583,10 @@ class _PrincipalState extends State<Principal> {
           ChoiceChip(
             label: Text(filtros[i]),
             selected: filtroIdx == i,
-            onSelected: (_) => setState(() => filtroIdx = i),
+            onSelected: (_) {
+              setState(() => filtroIdx = i);
+              aplicarExposicao(i);
+            },
           ),
       ]),
       const Text('Os filtros são só efeitos de cor. Não medem calor nem raios-X.',
