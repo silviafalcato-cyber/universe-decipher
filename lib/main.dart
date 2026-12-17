@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -61,6 +63,42 @@ const complementos = [
   'por ti', 'contigo', 'sem medo', 'em paz', 'em silêncio', 'na escuridão',
   'à janela', 'à porta', 'ao fundo', 'no escuro',
 ];
+const filtros = ['Normal', 'Visão noturna', 'Raios-X', 'Térmico', 'UV'];
+
+ColorFilter? filtroCor(int i) {
+  switch (i) {
+    case 1:
+      return const ColorFilter.matrix(<double>[
+        0, 0, 0, 0, 0,
+        0.55, 1.1, 0.2, 0, 10,
+        0, 0, 0, 0, 0,
+        0, 0, 0, 1, 0,
+      ]);
+    case 2:
+      return const ColorFilter.matrix(<double>[
+        -0.3, -0.59, -0.11, 0, 255,
+        -0.3, -0.59, -0.11, 0, 255,
+        -0.3, -0.59, -0.11, 0, 255,
+        0, 0, 0, 1, 0,
+      ]);
+    case 3:
+      return const ColorFilter.matrix(<double>[
+        0.9, 1.0, 0.2, 0, 0,
+        0.35, 0.6, 0.1, 0, 0,
+        0.05, 0.1, 0.05, 0, 0,
+        0, 0, 0, 1, 0,
+      ]);
+    case 4:
+      return const ColorFilter.matrix(<double>[
+        0.3, 0.5, 0.1, 0, 0,
+        0.1, 0.15, 0.05, 0, 0,
+        0.55, 0.9, 0.2, 0, 0,
+        0, 0, 0, 1, 0,
+      ]);
+  }
+  return null;
+}
+
 const linguas = [
   ['pt-PT', 'Português'], ['en-US', 'English'], ['es-ES', 'Español'],
   ['fr-FR', 'Français'], ['it-IT', 'Italiano'], ['de-DE', 'Deutsch'],
@@ -136,6 +174,15 @@ class _PrincipalState extends State<Principal> {
   double bufValor = 0;
   Timer? timerBuffer;
   DateTime ultimaPalavra = DateTime(2000);
+
+  // câmara
+  CameraController? cam;
+  bool camLigada = false;
+  final imgBase = Base();
+  List<double>? gradeAnterior;
+  DateTime ultFrame = DateTime(2000), ultimaImagem = DateTime(2000), ultimaAnomalia = DateTime(2000);
+  double movImg = 0;
+  int filtroIdx = 0;
 
   @override
   void initState() {
@@ -236,6 +283,7 @@ class _PrincipalState extends State<Principal> {
     final e = List<double>.from(entropia);
     entropia.clear();
     final suspeito = DateTime.now().difference(ultimoMov).inMilliseconds < 1500;
+    ultimaAnomalia = DateTime.now();
     if (controlo) {
       registar('magnetico', 'Anomalia magnética (controlo)', valor: e[2], suspeito: suspeito);
       return;
@@ -396,7 +444,139 @@ class _PrincipalState extends State<Principal> {
     timerBruto?.cancel();
     tts.stop();
     stt.cancel();
+    timerBuffer?.cancel();
+    cam?.dispose();
     super.dispose();
+  }
+
+  // ---------------- Câmara ----------------
+  Future<void> ligarCamera() async {
+    try {
+      final cams = await availableCameras();
+      if (cams.isEmpty) {
+        if (mounted) setState(() => estado = 'Sem câmara disponível.');
+        return;
+      }
+      final traseira = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back,
+          orElse: () => cams.first);
+      final c = CameraController(
+        traseira,
+        ResolutionPreset.medium,
+        enableAudio: false,
+        imageFormatGroup: defaultTargetPlatform == TargetPlatform.iOS
+            ? ImageFormatGroup.bgra8888
+            : ImageFormatGroup.yuv420,
+      );
+      await c.initialize();
+      imgBase.reset();
+      gradeAnterior = null;
+      await c.startImageStream(aoFrame);
+      if (!mounted) { await c.dispose(); return; }
+      setState(() { cam = c; camLigada = true; });
+    } catch (_) {
+      if (mounted) setState(() { camLigada = false; estado = 'Não consegui abrir a câmara (permissão?).'; });
+    }
+  }
+
+  Future<void> desligarCamera() async {
+    final c = cam;
+    setState(() { cam = null; camLigada = false; });
+    try { await c?.stopImageStream(); } catch (_) {}
+    try { await c?.dispose(); } catch (_) {}
+  }
+
+  void aoFrame(CameraImage img) {
+    final agora = DateTime.now();
+    if (agora.difference(ultFrame).inMilliseconds < 150) return;
+    ultFrame = agora;
+    final p = img.planes[0];
+    final bytes = p.bytes;
+    final stride = p.bytesPerRow;
+    final w = img.width, h = img.height;
+    final bgra = img.format.group == ImageFormatGroup.bgra8888;
+    const gx = 16, gy = 12;
+    final grade = List<double>.filled(gx * gy, 0);
+    for (var j = 0; j < gy; j++) {
+      final y = ((j + 0.5) * h / gy).floor();
+      for (var i = 0; i < gx; i++) {
+        final x = ((i + 0.5) * w / gx).floor();
+        double l;
+        if (bgra) {
+          final o = y * stride + x * 4;
+          l = (bytes[o] + bytes[o + 1] + bytes[o + 2]) / 3;
+        } else {
+          l = bytes[y * stride + x].toDouble();
+        }
+        grade[j * gx + i] = l;
+      }
+    }
+    final ant = gradeAnterior;
+    gradeAnterior = grade;
+    if (ant == null) return;
+    var d = 0.0;
+    for (var i = 0; i < grade.length; i++) { d += (grade[i] - ant[i]).abs(); }
+    movImg = d / grade.length;
+    aoMovimentoImagem(movImg);
+    atualizarUi();
+  }
+
+  void aoMovimentoImagem(double v) {
+    if (!imgBase.pronta) {
+      imgBase.amostras.add(v);
+      if (imgBase.amostras.length >= 30) imgBase.fechar();
+      return;
+    }
+    if (!aEscutar) return;
+    if (v - imgBase.media < 3 || imgBase.z(v) < limiar * 1.5) return;
+    if (DateTime.now().difference(ultimaImagem).inSeconds < 3) return;
+    ultimaImagem = DateTime.now();
+    final suspeito = DateTime.now().difference(ultimoMov).inMilliseconds < 1500;
+    final coincide = DateTime.now().difference(ultimaAnomalia).inSeconds < 3;
+    registar('imagem',
+        'Movimento na imagem (${v.toStringAsFixed(1)})${coincide ? ' · coincide com anomalia magnética' : ''}',
+        valor: v, suspeito: suspeito);
+  }
+
+  Widget etiqueta(String t, {bool grande = false}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+        child: Text(t, style: TextStyle(fontSize: grande ? 22 : 13)),
+      );
+
+  Widget visor() {
+    final c = cam;
+    if (c == null || !c.value.isInitialized) return const SizedBox.shrink();
+    final filtro = filtroCor(filtroIdx);
+    Widget prev = CameraPreview(c);
+    if (filtro != null) prev = ColorFiltered(colorFilter: filtro, child: prev);
+    return Column(children: [
+      ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: AspectRatio(
+          aspectRatio: 1 / c.value.aspectRatio,
+          child: Stack(fit: StackFit.expand, children: [
+            prev,
+            Positioned(left: 8, top: 8,
+                child: etiqueta('${magUt.toStringAsFixed(1)} µT · imagem ${movImg.toStringAsFixed(1)}')),
+            if (frase.isNotEmpty)
+              Positioned(left: 8, right: 8, bottom: 8,
+                  child: Center(child: etiqueta(frase, grande: true))),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, children: [
+        for (var i = 0; i < filtros.length; i++)
+          ChoiceChip(
+            label: Text(filtros[i]),
+            selected: filtroIdx == i,
+            onSelected: (_) => setState(() => filtroIdx = i),
+          ),
+      ]),
+      const Text('Os filtros são só efeitos de cor. Não medem calor nem raios-X.',
+          style: TextStyle(color: Colors.white38, fontSize: 11)),
+      const SizedBox(height: 8),
+    ]);
   }
 
   // ---------------- Interface ----------------
@@ -476,6 +656,13 @@ class _PrincipalState extends State<Principal> {
           Text('Sensibilidade: ${limiar.toStringAsFixed(1)} (menor = mais sensível)',
               style: const TextStyle(color: Colors.white70, fontSize: 13)),
           Slider(value: limiar, min: 0.5, max: 5, onChanged: (v) => setState(() => limiar = v)),
+          SwitchListTile(
+            title: const Text('Visor com câmara'),
+            subtitle: const Text('Imagem em direto com filtros e deteção de movimento'),
+            value: camLigada,
+            onChanged: (v) => v ? ligarCamera() : desligarCamera(),
+          ),
+          visor(),
           SwitchListTile(
             title: const Text('Dicionário completo (palavras soltas)'),
             subtitle: Text(dicionario.isEmpty

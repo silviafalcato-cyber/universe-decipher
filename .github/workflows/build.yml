@@ -25,7 +25,7 @@ jobs:
       - name: Permissoes e servicos de voz no Android
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          sed -i '0,/<application/s|<application|<uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.BLUETOOTH"/><uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/><application|' $M
+          sed -i '0,/<application/s|<application|<uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.CAMERA"/><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.BLUETOOTH"/><uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/><application|' $M
           if grep -q "<queries>" $M; then
             sed -i 's|<queries>|<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent><intent><action android:name="android.speech.RecognitionService"/></intent>|' $M
           else
