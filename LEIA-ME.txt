@@ -1,0 +1,12 @@
+COMO OBTER O APK (sem instalar nada no PC)
+
+1. Cria conta gratuita em github.com e carrega em "New repository" (nome: universe-decipher).
+2. Carrega em "uploading an existing file" e arrasta para la TUDO o que esta dentro desta pasta
+   (as pastas lib e .github, o pubspec.yaml). Carrega em "Commit changes".
+3. Separador "Actions" -> "Build APK". Espera uns 5 a 10 minutos ate aparecer um visto verde.
+4. Abre essa execucao, desce ate "Artifacts" e descarrega "universe-decipher-apk".
+5. Descomprime o zip, passa o app-release.apk para o telemovel e abre-o.
+   Se pedir, permite "instalar apps de fontes desconhecidas".
+6. Ao abrir, aceita a permissao do microfone.
+
+Se a compilacao falhar: abre a execucao com a cruz vermelha e copia a mensagem de erro para o Claude.
