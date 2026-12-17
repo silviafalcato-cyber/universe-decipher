@@ -22,20 +22,44 @@ class UniverseDecipherApp extends StatelessWidget {
 }
 
 const sujeitos = [
-  'Eu', 'Ele', 'Ela', 'Nós', 'Eles', 'Alguém', 'Ninguém', 'A casa', 'A luz',
-  'A família', 'A tua mãe', 'O teu pai', 'A criança', 'O cão',
-  'A alma', 'O espírito', 'O anjo', 'A sombra', 'O tempo', 'A voz',
+  'Ele', 'Ela', 'Alguém', 'Ninguém', 'A casa', 'A luz', 'A família',
+  'A tua mãe', 'O teu pai', 'A criança', 'O cão', 'A alma', 'O espírito',
+  'O anjo', 'A sombra', 'O tempo', 'A voz', 'O teu avô', 'A tua avó',
+  'O teu irmão', 'A tua irmã', 'O guardião', 'O mensageiro', 'O vento',
+  'A noite', 'A porta', 'O fogo', 'A água', 'A terra', 'O céu', 'A lua',
+  'O sol', 'A estrela', 'O amigo', 'A amiga', 'O mestre', 'O viajante',
+  'A memória', 'O destino', 'O silêncio', 'O coração', 'O mar', 'A montanha',
+  'O caminho',
 ];
 const verbos = [
-  'vejo', 'quer', 'chama', 'sabe', 'protege', 'espera', 'sente', 'avisa',
-  'ouve', 'procura', 'fica', 'vem', 'foge', 'guarda', 'conhece', 'lembra',
-  'dorme', 'acorda', 'traz', 'leva', 'perdoa', 'precisa de',
+  'vê', 'quer', 'chama', 'sabe', 'protege', 'espera', 'sente', 'avisa',
+  'ouve', 'procura', 'guarda', 'conhece', 'lembra', 'traz', 'leva', 'perdoa',
+  'precisa de', 'abre', 'fecha', 'segue', 'pede', 'mostra', 'esconde', 'ama',
+  'teme', 'conta', 'vigia', 'acompanha', 'ilumina', 'guia', 'busca',
+  'trata de', 'pensa em', 'fala de', 'sonha com', 'volta a', 'fica com',
+  'deixa', 'entrega', 'cuida de', 'sabe de', 'vive em', 'sofre com',
+  'lembra-se de', 'dá', 'tira', 'aguarda', 'sussurra', 'revela', 'reconhece',
+  'sente falta de', 'pede por', 'olha por', 'chora por', 'canta a',
+  'reza por', 'teme por', 'abençoa', 'liberta', 'salva', 'encontra',
 ];
 const complementos = [
   'a porta', 'o cão', 'a luz', 'o caminho', 'a verdade', 'hoje', 'aqui',
   'cuidado', 'a casa', 'o nome', 'a mãe', 'o medo', 'a paz', 'o passado',
   'ajuda', 'o silêncio', 'a janela', 'o amor', 'a noite', 'agora',
-  'a família', 'o aviso',
+  'a família', 'o aviso', 'o pai', 'o filho', 'a filha', 'o irmão', 'a irmã',
+  'o avô', 'a avó', 'o amigo', 'a casa antiga', 'o jardim', 'a rua',
+  'o quarto', 'a cozinha', 'a mesa', 'a cama', 'o relógio', 'o espelho',
+  'a chave', 'o livro', 'a carta', 'a foto', 'o fogo', 'a água', 'a terra',
+  'o vento', 'o céu', 'a lua', 'o sol', 'a estrela', 'o mar', 'a chuva',
+  'o tempo', 'o futuro', 'a esperança', 'a saudade', 'a dor', 'a alegria',
+  'a coragem', 'a fé', 'a luz do dia', 'a escuridão', 'o perdão',
+  'a verdade escondida', 'o segredo', 'o sonho', 'a memória', 'o destino',
+  'o começo', 'o fim', 'a promessa', 'a despedida', 'o regresso',
+  'o último dia', 'a próxima semana', 'amanhã', 'ontem', 'em breve', 'já',
+  'sempre', 'nunca', 'com calma', 'com cuidado', 'devagar', 'depressa',
+  'lá fora', 'lá dentro', 'aqui perto', 'muito longe', 'junto de ti',
+  'por ti', 'contigo', 'sem medo', 'em paz', 'em silêncio', 'na escuridão',
+  'à janela', 'à porta', 'ao fundo', 'no escuro',
 ];
 const linguas = [
   ['pt-PT', 'Português'], ['en-US', 'English'], ['es-ES', 'Español'],
