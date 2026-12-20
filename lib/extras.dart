@@ -1,0 +1,284 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+// ---------------- Gráfico do campo magnético ----------------
+class GraficoCampo extends StatelessWidget {
+  final List<double> pontos;
+  final double media;
+  final double limite;
+  const GraficoCampo({super.key, required this.pontos, required this.media, required this.limite});
+  @override
+  Widget build(BuildContext context) => Container(
+        height: 90,
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+            color: Colors.black26, borderRadius: BorderRadius.circular(8)),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: CustomPaint(
+              size: const Size(double.infinity, 90),
+              painter: _PintorGrafico(List.of(pontos), media, limite)),
+        ),
+      );
+}
+
+class _PintorGrafico extends CustomPainter {
+  final List<double> p;
+  final double media, limite;
+  _PintorGrafico(this.p, this.media, this.limite);
+  @override
+  void paint(Canvas c, Size s) {
+    if (p.length < 2) return;
+    var lo = p.reduce((a, b) => a < b ? a : b);
+    var hi = p.reduce((a, b) => a > b ? a : b);
+    if (media > 0) {
+      if (media < lo) lo = media;
+      if (limite > hi) hi = limite;
+    }
+    if (hi - lo < 1) { hi += 0.5; lo -= 0.5; }
+    double y(double v) => s.height - 6 - (v - lo) / (hi - lo) * (s.height - 12);
+    if (media > 0) {
+      final l = Paint()..color = Colors.redAccent.withOpacity(0.7)..strokeWidth = 1;
+      c.drawLine(Offset(0, y(limite)), Offset(s.width, y(limite)), l);
+      final m = Paint()..color = Colors.white24..strokeWidth = 1;
+      c.drawLine(Offset(0, y(media)), Offset(s.width, y(media)), m);
+    }
+    final path = Path();
+    for (var i = 0; i < p.length; i++) {
+      final x = i / (p.length - 1) * s.width;
+      i == 0 ? path.moveTo(x, y(p[i])) : path.lineTo(x, y(p[i]));
+    }
+    c.drawPath(path, Paint()
+      ..color = Colors.lightGreenAccent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6);
+  }
+  @override
+  bool shouldRepaint(covariant _PintorGrafico o) => true;
+}
+
+// ---------------- Gravação de áudio ----------------
+Uint8List pcmParaWav(Uint8List pcm, int sr) {
+  final n = pcm.length;
+  final b = ByteData(44 + n);
+  void txt(int o, String t) {
+    for (var i = 0; i < t.length; i++) { b.setUint8(o + i, t.codeUnitAt(i)); }
+  }
+  txt(0, 'RIFF');
+  b.setUint32(4, 36 + n, Endian.little);
+  txt(8, 'WAVE');
+  txt(12, 'fmt ');
+  b.setUint32(16, 16, Endian.little);
+  b.setUint16(20, 1, Endian.little);
+  b.setUint16(22, 1, Endian.little);
+  b.setUint32(24, sr, Endian.little);
+  b.setUint32(28, sr * 2, Endian.little);
+  b.setUint16(32, 2, Endian.little);
+  b.setUint16(34, 16, Endian.little);
+  txt(36, 'data');
+  b.setUint32(40, n, Endian.little);
+  final out = b.buffer.asUint8List();
+  out.setRange(44, 44 + n, pcm);
+  return out;
+}
+
+Uint8List inverterWav(Uint8List wav) {
+  final n = (wav.length - 44) ~/ 2;
+  final out = Uint8List.fromList(wav);
+  final src = ByteData.sublistView(wav);
+  final dst = ByteData.sublistView(out);
+  for (var i = 0; i < n; i++) {
+    dst.setInt16(44 + i * 2, src.getInt16(44 + (n - 1 - i) * 2, Endian.little), Endian.little);
+  }
+  return out;
+}
+
+class Gravador {
+  static const sr = 16000;
+  final _rec = AudioRecorder();
+  final _bytes = BytesBuilder(copy: false);
+  StreamSubscription<Uint8List>? _sub;
+  bool ativo = false;
+
+  Future<bool> iniciar() async {
+    try {
+      if (!await _rec.hasPermission()) return false;
+      _bytes.clear();
+      final s = await _rec.startStream(const RecordConfig(
+          encoder: AudioEncoder.pcm16bits, sampleRate: sr, numChannels: 1));
+      _sub = s.listen((d) {
+        if (_bytes.length < sr * 2 * 60 * 30) _bytes.add(d); // máx. 30 min
+      });
+      ativo = true;
+      return true;
+    } catch (_) {
+      ativo = false;
+      return false;
+    }
+  }
+
+  /// Para e guarda; devolve o caminho do ficheiro WAV (ou null).
+  Future<String?> parar(int idSessao) async {
+    if (!ativo) return null;
+    ativo = false;
+    try { await _rec.stop(); } catch (_) {}
+    await _sub?.cancel();
+    _sub = null;
+    final pcm = _bytes.takeBytes();
+    if (pcm.length < sr * 2) return null; // menos de 1 s
+    final dir = await getApplicationDocumentsDirectory();
+    final f = File('${dir.path}/gravacao_$idSessao.wav');
+    await f.writeAsBytes(pcmParaWav(pcm, sr));
+    return f.path;
+  }
+
+  void libertar() { _sub?.cancel(); _rec.dispose(); }
+}
+
+// ---------------- Sessões guardadas ----------------
+const _chave = 'sessoes_v1';
+
+Future<List<Map<String, dynamic>>> listarSessoes() async {
+  final p = await SharedPreferences.getInstance();
+  final l = p.getStringList(_chave) ?? [];
+  return l.map((s) => Map<String, dynamic>.from(jsonDecode(s) as Map)).toList().reversed.toList();
+}
+
+Future<void> guardarSessao(Map<String, dynamic> s) async {
+  final p = await SharedPreferences.getInstance();
+  final l = p.getStringList(_chave) ?? [];
+  l.add(jsonEncode(s));
+  while (l.length > 30) { l.removeAt(0); }
+  await p.setStringList(_chave, l);
+}
+
+Future<void> apagarSessao(int id) async {
+  final p = await SharedPreferences.getInstance();
+  final l = p.getStringList(_chave) ?? [];
+  l.removeWhere((s) => (jsonDecode(s) as Map)['id'] == id);
+  await p.setStringList(_chave, l);
+  try {
+    final dir = await getApplicationDocumentsDirectory();
+    final f = File('${dir.path}/gravacao_$id.wav');
+    if (await f.exists()) await f.delete();
+  } catch (_) {}
+}
+
+String _hhmmss(String iso) {
+  final t = DateTime.tryParse(iso)?.toLocal();
+  if (t == null) return '--:--:--';
+  String d(int n) => n.toString().padLeft(2, '0');
+  return '${d(t.hour)}:${d(t.minute)}:${d(t.second)}';
+}
+
+String relatorioTexto(Map<String, dynamic> s) {
+  final b = StringBuffer();
+  b.writeln('UNIVERSE DECIPHER - RELATORIO DE SESSAO');
+  b.writeln('Inicio: ${s['inicio']}');
+  b.writeln('Fim: ${s['fim']}');
+  b.writeln('Sessao de controlo (sem falar): ${s['controlo'] == true ? 'sim' : 'nao'}');
+  b.writeln('Campo medio: ${(s['campoMedio'] as num?)?.toStringAsFixed(2)} uT, desvio ${(s['desvio'] as num?)?.toStringAsFixed(2)}, limiar ${s['limiar']}');
+  final ev = (s['eventos'] as List?) ?? [];
+  b.writeln('Eventos: ${ev.length}');
+  b.writeln('');
+  for (final e in ev) {
+    final m = Map<String, dynamic>.from(e as Map);
+    final v = m['valor'];
+    b.write('${_hhmmss(m['t'].toString())}  [${m['tipo']}]  ${m['texto']}');
+    if (v is num) b.write('  (campo ${v.toStringAsFixed(2)})');
+    if (m['suspeito'] == true) b.write('  <telemovel a mexer>');
+    if (m['traducao'] != null) b.write('  -> ${m['traducao']}');
+    b.writeln();
+  }
+  return b.toString();
+}
+
+Future<void> partilharRelatorio(Map<String, dynamic> s) async {
+  final dir = await getTemporaryDirectory();
+  final f = File('${dir.path}/sessao_${s['id']}.txt');
+  await f.writeAsString(relatorioTexto(s));
+  await Share.shareXFiles([XFile(f.path, mimeType: 'text/plain')], text: 'Relatório Universe Decipher');
+}
+
+class SessoesPage extends StatefulWidget {
+  const SessoesPage({super.key});
+  @override
+  State<SessoesPage> createState() => _SessoesPageState();
+}
+
+class _SessoesPageState extends State<SessoesPage> {
+  List<Map<String, dynamic>> sessoes = [];
+  final reprodutor = AudioPlayer();
+
+  @override
+  void initState() { super.initState(); carregar(); }
+
+  Future<void> carregar() async {
+    final l = await listarSessoes();
+    if (mounted) setState(() => sessoes = l);
+  }
+
+  @override
+  void dispose() { reprodutor.dispose(); super.dispose(); }
+
+  Future<void> ouvir(String path, bool inverso) async {
+    try {
+      await reprodutor.stop();
+      if (!inverso) {
+        await reprodutor.play(DeviceFileSource(path));
+      } else {
+        final w = await File(path).readAsBytes();
+        await reprodutor.play(BytesSource(inverterWav(w)));
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Sessões guardadas')),
+        body: sessoes.isEmpty
+            ? const Center(child: Text('Ainda não há sessões. Carrega em Parar no fim de cada sessão.'))
+            : ListView(children: [
+                for (final s in sessoes) _cartao(s),
+              ]),
+      );
+
+  Widget _cartao(Map<String, dynamic> s) {
+    final ev = ((s['eventos'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final audio = s['audio'] as String?;
+    final ini = DateTime.tryParse(s['inicio'].toString())?.toLocal();
+    final titulo = ini == null ? 'Sessão' : '${ini.day}/${ini.month}/${ini.year} ${_hhmmss(s['inicio'].toString())}';
+    return ExpansionTile(
+      title: Text('$titulo${s['controlo'] == true ? ' · controlo' : ''}'),
+      subtitle: Text('${ev.length} eventos${audio != null ? ' · com áudio' : ''}'),
+      children: [
+        Wrap(spacing: 8, children: [
+          TextButton(onPressed: () => partilharRelatorio(s), child: const Text('Exportar')),
+          if (audio != null) TextButton(onPressed: () => ouvir(audio, false), child: const Text('Ouvir')),
+          if (audio != null) TextButton(onPressed: () => ouvir(audio, true), child: const Text('Ao contrário')),
+          if (audio != null)
+            TextButton(
+                onPressed: () => Share.shareXFiles([XFile(audio, mimeType: 'audio/wav')]),
+                child: const Text('Partilhar áudio')),
+          TextButton(
+              onPressed: () async { await apagarSessao(s['id'] as int); carregar(); },
+              child: const Text('Apagar')),
+        ]),
+        for (final e in ev.take(200))
+          ListTile(
+            dense: true,
+            title: Text(e['texto'].toString()),
+            subtitle: Text('${_hhmmss(e['t'].toString())} · ${e['tipo']}${e['suspeito'] == true ? ' · telemóvel a mexer' : ''}'),
+          ),
+      ],
+    );
+  }
+}

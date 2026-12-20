@@ -11,6 +11,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+import 'extras.dart';
 
 void main() => runApp(const UniverseDecipherApp());
 
@@ -303,6 +304,10 @@ class _PrincipalState extends State<Principal> {
   final entropia = <double>[];
   final eventos = <Ev>[];
   final bruto = <List<num>>[];
+  final grafico = <double>[];
+  final gravador = Gravador();
+  bool gravarAudio = false;
+  DateTime? inicioSessao;
   int proximoId = 1;
 
   bool aCalibrar = false, aEscutar = false, controlo = false;
@@ -404,7 +409,15 @@ class _PrincipalState extends State<Principal> {
     await carregarVozes();
     await aplicarVoz();
 
-    mag.reset(); acc.reset(); entropia.clear(); bruto.clear();
+    mag.reset(); acc.reset(); entropia.clear(); bruto.clear(); grafico.clear();
+    inicioSessao = DateTime.now();
+    if (gravarAudio) {
+      final ok = await gravador.iniciar();
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Não consegui gravar o áudio (permissão do microfone?).')));
+      }
+    }
     setState(() { aCalibrar = true; estado = 'A medir o ambiente (8 s)... deixa o telemóvel imóvel'; });
 
     subMag = magnetometerEventStream().listen(
@@ -420,6 +433,11 @@ class _PrincipalState extends State<Principal> {
     );
     timerBruto = Timer.periodic(const Duration(milliseconds: 200), (_) {
       if (aEscutar) bruto.add([DateTime.now().millisecondsSinceEpoch, magUt, mov]);
+      if (aCalibrar || aEscutar) {
+        grafico.add(magUt);
+        if (grafico.length > 150) grafico.removeAt(0);
+        if (mounted) setState(() {});
+      }
     });
 
     await Future.delayed(const Duration(seconds: 8));
@@ -533,8 +551,40 @@ class _PrincipalState extends State<Principal> {
     pararVarrimento();
     tts.stop();
     pararVoz();
+    guardarSessaoAtual();
     if (!mounted) return;
     setState(() { aCalibrar = false; aEscutar = false; estado = 'Parado'; });
+  }
+
+  Map<String, dynamic> dadosSessao(int id, String? audio) {
+    final amostras = <List<num>>[];
+    for (var i = 0; i < bruto.length; i += 5) { amostras.add(bruto[i]); }
+    return {
+      'id': id,
+      'inicio': (inicioSessao ?? DateTime.now()).toIso8601String(),
+      'fim': DateTime.now().toIso8601String(),
+      'controlo': controlo,
+      'campoMedio': mag.media,
+      'desvio': mag.desvio,
+      'limiar': limiar,
+      'eventos': eventos.reversed.map((e) => e.toJson()).toList(),
+      'amostras': amostras,
+      'audio': audio,
+    };
+  }
+
+  Future<void> guardarSessaoAtual() async {
+    final ini = inicioSessao;
+    if (ini == null) return;
+    inicioSessao = null;
+    final id = ini.millisecondsSinceEpoch;
+    final audio = await gravador.parar(id);
+    if (eventos.isEmpty && audio == null) return;
+    await guardarSessao(dadosSessao(id, audio));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Sessão guardada em "Sessões guardadas".')));
+    }
   }
 
   // ---------------- Ouvir ----------------
@@ -630,6 +680,7 @@ class _PrincipalState extends State<Principal> {
     cam?.dispose();
     timerVarrimento?.cancel();
     player.dispose();
+    gravador.libertar();
     super.dispose();
   }
 
@@ -931,6 +982,16 @@ class _PrincipalState extends State<Principal> {
               TextButton(onPressed: () { aplicarVoz().then((_) => tts.speak('Estou a ouvir')); }, child: const Text('Testar voz')),
             ],
           ),
+          GraficoCampo(
+              pontos: grafico,
+              media: mag.pronta ? mag.media : 0,
+              limite: mag.pronta ? mag.media + limiar * mag.desvio : 0),
+          SwitchListTile(
+            title: const Text('Gravar áudio da sessão'),
+            subtitle: const Text('Guarda o som do microfone (pode falhar junto com "Ouvir e transcrever")'),
+            value: gravarAudio,
+            onChanged: aEscutar || aCalibrar ? null : (v) => setState(() => gravarAudio = v),
+          ),
           SwitchListTile(
             title: const Text('Visor com câmara'),
             subtitle: const Text('Imagem em direto com filtros e deteção de movimento'),
@@ -1045,6 +1106,16 @@ class _PrincipalState extends State<Principal> {
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             const Text('Rever sessão', style: TextStyle(color: Colors.white70)),
             TextButton(onPressed: copiarDados, child: const Text('Copiar dados')),
+          ]),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            TextButton(
+                onPressed: () => partilharRelatorio(dadosSessao(
+                    (inicioSessao ?? DateTime.now()).millisecondsSinceEpoch, null)),
+                child: const Text('Exportar relatório')),
+            TextButton(
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const SessoesPage())),
+                child: const Text('Sessões guardadas')),
           ]),
           Text('${magn.length} anomalias magnéticas, $validos sem movimento do telemóvel.',
               style: const TextStyle(color: Colors.white54, fontSize: 13)),
