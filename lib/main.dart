@@ -406,13 +406,16 @@ class _PrincipalState extends State<Principal> {
   // ---------------- Sentir ----------------
   Future<void> iniciar() async {
     if (aCalibrar || aEscutar) return;
-    await carregarVozes();
-    await aplicarVoz();
+    // A voz prepara-se em segundo plano: se o motor de voz demorar, não bloqueia os sensores
+    () async {
+      try { await carregarVozes().timeout(const Duration(seconds: 4)); } catch (_) {}
+      try { await aplicarVoz().timeout(const Duration(seconds: 4)); } catch (_) {}
+    }();
 
     mag.reset(); acc.reset(); entropia.clear(); bruto.clear(); grafico.clear();
     inicioSessao = DateTime.now();
     if (gravarAudio) {
-      final ok = await gravador.iniciar();
+      final ok = await gravador.iniciar().timeout(const Duration(seconds: 5), onTimeout: () => false);
       if (!ok && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Não consegui gravar o áudio (permissão do microfone?).')));
