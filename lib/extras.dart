@@ -105,7 +105,8 @@ Uint8List inverterWav(Uint8List wav) {
 
 class Gravador {
   static const sr = 16000;
-  final _rec = AudioRecorder();
+  AudioRecorder? _r;
+  AudioRecorder get _rec => _r ??= AudioRecorder();
   final _bytes = BytesBuilder(copy: false);
   StreamSubscription<Uint8List>? _sub;
   bool ativo = false;
@@ -142,7 +143,7 @@ class Gravador {
     return f.path;
   }
 
-  void libertar() { _sub?.cancel(); _rec.dispose(); }
+  void libertar() { _sub?.cancel(); _r?.dispose(); }
 }
 
 // ---------------- Sessões guardadas ----------------
@@ -292,7 +293,8 @@ class _SessoesPageState extends State<SessoesPage> {
 typedef Figura = Map<PoseLandmarkType, Offset>;
 
 class DetetorFiguras {
-  final _det = PoseDetector(options: PoseDetectorOptions(mode: PoseDetectionMode.stream));
+  PoseDetector? _d;
+  PoseDetector get _det => _d ??= PoseDetector(options: PoseDetectorOptions(mode: PoseDetectionMode.stream));
   bool _ocupado = false;
 
   Future<List<Figura>?> detetar(CameraImage img, CameraDescription cam) async {
@@ -332,7 +334,7 @@ class DetetorFiguras {
     }
   }
 
-  void libertar() { _det.close(); }
+  void libertar() { _d?.close(); }
 }
 
 class SlsPintor extends CustomPainter {
