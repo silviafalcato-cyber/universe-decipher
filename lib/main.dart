@@ -306,10 +306,6 @@ class _PrincipalState extends State<Principal> {
   final bruto = <List<num>>[];
   final grafico = <double>[];
   final gravador = Gravador();
-  final detetor = DetetorFiguras();
-  List<Figura> figuras = [];
-  bool slsLigado = false;
-  DateTime ultPose = DateTime.fromMillisecondsSinceEpoch(0);
   bool gravarAudio = false;
   DateTime? inicioSessao;
   int proximoId = 1;
@@ -685,7 +681,6 @@ class _PrincipalState extends State<Principal> {
     timerVarrimento?.cancel();
     player.dispose();
     gravador.libertar();
-    detetor.libertar();
     super.dispose();
   }
 
@@ -761,7 +756,7 @@ class _PrincipalState extends State<Principal> {
         enableAudio: false,
         imageFormatGroup: defaultTargetPlatform == TargetPlatform.iOS
             ? ImageFormatGroup.bgra8888
-            : ImageFormatGroup.nv21,
+            : ImageFormatGroup.yuv420,
       );
       await c.initialize();
       imgBase.reset();
@@ -794,24 +789,8 @@ class _PrincipalState extends State<Principal> {
     } catch (_) {}
   }
 
-  Future<void> aoPose(CameraImage img) async {
-    final c = cam;
-    if (c == null) return;
-    final r = await detetor.detetar(img, c.description);
-    if (r == null || !mounted || !slsLigado) return;
-    final tinha = figuras.isNotEmpty;
-    setState(() => figuras = r);
-    if (!tinha && r.isNotEmpty && (aEscutar || aCalibrar)) {
-      registar('sistema', 'Câmara: figura de corpo detetada (${r.length})');
-    }
-  }
-
   void aoFrame(CameraImage img) {
     final agora = DateTime.now();
-    if (slsLigado && agora.difference(ultPose).inMilliseconds > 250) {
-      ultPose = agora;
-      aoPose(img);
-    }
     if (agora.difference(ultFrame).inMilliseconds < 150) return;
     ultFrame = agora;
     final p = img.planes[0];
@@ -881,7 +860,6 @@ class _PrincipalState extends State<Principal> {
           aspectRatio: 1 / c.value.aspectRatio,
           child: Stack(fit: StackFit.expand, children: [
             prev,
-            if (slsLigado) CustomPaint(painter: SlsPintor(figuras)),
             Positioned(left: 8, top: 8,
                 child: etiqueta('${magUt.toStringAsFixed(1)} µT · imagem ${movImg.toStringAsFixed(1)}')),
             if (frase.isNotEmpty)
@@ -902,14 +880,7 @@ class _PrincipalState extends State<Principal> {
             },
           ),
       ]),
-      SwitchListTile(
-        dense: true,
-        title: const Text('Modo SLS (figuras)'),
-        subtitle: const Text('Desenha o esqueleto de corpos que o modelo de IA reconhece na imagem'),
-        value: slsLigado,
-        onChanged: (v) => setState(() { slsLigado = v; figuras = []; }),
-      ),
-      const Text('Os filtros são só efeitos de cor. O modo SLS só desenha corpos reais ou formas que o modelo confunde com corpos (casacos, sombras). Não deteta espíritos.',
+      const Text('Os filtros são só efeitos de cor. Não medem calor nem raios-X.',
           style: TextStyle(color: Colors.white38, fontSize: 11)),
       const SizedBox(height: 8),
     ]);
