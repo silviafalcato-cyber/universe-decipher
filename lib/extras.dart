@@ -308,7 +308,7 @@ class DetetorFiguras {
         metadata: InputImageMetadata(
           size: Size(img.width.toDouble(), img.height.toDouble()),
           rotation: rot,
-          format: fmt,
+          format: InputImageFormat.nv21,
           bytesPerRow: pl.bytesPerRow,
         ),
       );
