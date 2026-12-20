@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -188,12 +189,35 @@ String relatorioTexto(Map<String, dynamic> s) {
   b.writeln('Campo medio: ${(s['campoMedio'] as num?)?.toStringAsFixed(2)} uT, desvio ${(s['desvio'] as num?)?.toStringAsFixed(2)}, limiar ${s['limiar']}');
   final ev = (s['eventos'] as List?) ?? [];
   b.writeln('Eventos: ${ev.length}');
+  final segC = (s['segundosControlo'] as num?)?.toDouble() ?? 0;
+  final segF = (s['segundosFala'] as num?)?.toDouble() ?? 0;
+  var nC = 0, nF = 0, nSusp = 0;
+  for (final e in ev) {
+    final m = Map<String, dynamic>.from(e as Map);
+    if (m['tipo'] != 'magnetico') continue;
+    final c = m['ctx'];
+    final emControlo = c is Map && c['modoControlo'] == true;
+    if (emControlo) { nC++; } else { nF++; }
+    if (m['suspeito'] == true) nSusp++;
+  }
+  b.writeln('');
+  b.writeln('RESUMO DAS ANOMALIAS MAGNETICAS');
+  b.writeln('A falar: $nF em ${(segF / 60).toStringAsFixed(1)} min'
+      '${segF > 0 ? ' (${(nF / (segF / 60)).toStringAsFixed(2)} por min)' : ''}');
+  b.writeln('Controlo (nao fala): $nC em ${(segC / 60).toStringAsFixed(1)} min'
+      '${segC > 0 ? ' (${(nC / (segC / 60)).toStringAsFixed(2)} por min)' : ''}');
+  b.writeln('Com movimento do telemovel (provavel artefacto): $nSusp');
+  b.writeln('Se o ritmo for parecido a falar e em controlo, a voz da app nao esta a mudar nada.');
+  final h = sha256.convert(utf8.encode(jsonEncode([s['eventos'], s['amostras']]))).toString();
+  b.writeln('Assinatura SHA-256 dos dados: $h');
   b.writeln('');
   for (final e in ev) {
     final m = Map<String, dynamic>.from(e as Map);
     final v = m['valor'];
     b.write('${_hhmmss(m['t'].toString())}  [${m['tipo']}]  ${m['texto']}');
     if (v is num) b.write('  (campo ${v.toStringAsFixed(2)})');
+    final cx = m['ctx'];
+    if (cx is Map) b.write('  [z ${cx['z']}, mov ${cx['movimento']}, giro ${cx['giro']}, origem ${cx['origem']}]');
     if (m['suspeito'] == true) b.write('  <telemovel a mexer>');
     if (m['traducao'] != null) b.write('  -> ${m['traducao']}');
     b.writeln();

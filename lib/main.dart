@@ -179,11 +179,12 @@ class Ev {
   final bool suspeito;
   final String? lingua;
   String? traducao;
+  final Map<String, dynamic>? ctx;
   Ev({required this.id, required this.t, required this.tipo, required this.texto,
-      this.valor, this.suspeito = false, this.lingua, this.traducao});
+      this.valor, this.suspeito = false, this.lingua, this.traducao, this.ctx});
   Map<String, dynamic> toJson() => {
         't': t.toIso8601String(), 'tipo': tipo, 'texto': texto, 'valor': valor,
-        'suspeito': suspeito, 'lingua': lingua, 'traducao': traducao,
+        'suspeito': suspeito, 'lingua': lingua, 'traducao': traducao, 'ctx': ctx,
       };
 }
 
@@ -306,6 +307,24 @@ class _PrincipalState extends State<Principal> {
   final bruto = <List<num>>[];
   final grafico = <double>[];
   final gravador = Gravador();
+  StreamSubscription<GyroscopeEvent>? subGiro;
+  StreamSubscription<BarometerEvent>? subBar;
+  double giro = 0, pressao = 0;
+  DateTime ultimoGiro = DateTime(2000);
+  String origemAtual = '';
+  bool controloAuto = false;
+  Timer? timerCtl;
+  double segControlo = 0, segFala = 0;
+
+  Map<String, dynamic> contexto() => {
+        'campo_uT': double.parse(magUt.toStringAsFixed(2)),
+        'z': mag.pronta ? double.parse(mag.z(magUt).toStringAsFixed(2)) : null,
+        'movimento': double.parse(mov.toStringAsFixed(2)),
+        'giro': double.parse(giro.toStringAsFixed(2)),
+        'pressao_hPa': pressao > 0 ? double.parse(pressao.toStringAsFixed(1)) : null,
+        'origem': origemAtual,
+        'modoControlo': controlo,
+      };
   bool gravarAudio = false;
   DateTime? inicioSessao;
   int proximoId = 1;
@@ -395,7 +414,7 @@ class _PrincipalState extends State<Principal> {
 
   Ev registar(String tipo, String texto, {double? valor, bool suspeito = false, String? lingua}) {
     final e = Ev(id: proximoId++, t: DateTime.now(), tipo: tipo, texto: texto,
-        valor: valor, suspeito: suspeito, lingua: lingua);
+        valor: valor, suspeito: suspeito, lingua: lingua, ctx: tipo == 'sistema' ? null : contexto());
     setState(() {
       eventos.insert(0, e);
       if (eventos.length > 500) eventos.removeLast();
@@ -434,7 +453,15 @@ class _PrincipalState extends State<Principal> {
       (e) => aoMovimento(sqrt(e.x * e.x + e.y * e.y + e.z * e.z)),
       onError: (_) {},
     );
+    subGiro = gyroscopeEventStream().listen((e) {
+      giro = sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
+      if (giro > 0.3) ultimoGiro = DateTime.now();
+    }, onError: (_) {});
+    subBar = barometerEventStream().listen((e) => pressao = e.pressure, onError: (_) {});
     timerBruto = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (aEscutar) {
+        if (controlo) { segControlo += 0.2; } else { segFala += 0.2; }
+      }
       if (aEscutar) bruto.add([DateTime.now().millisecondsSinceEpoch, magUt, mov]);
       if (aCalibrar || aEscutar) {
         grafico.add(magUt);
@@ -457,6 +484,15 @@ class _PrincipalState extends State<Principal> {
       estado = controlo ? 'À escuta (sessão de controlo)...' : 'À escuta...';
     });
     registar('sistema', 'Ambiente medido: ${mag.media.toStringAsFixed(1)} µT');
+    segControlo = 0; segFala = 0;
+    timerCtl?.cancel();
+    if (controloAuto) {
+      timerCtl = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (!aEscutar) return;
+        setState(() => controlo = !controlo);
+        registar('sistema', controlo ? 'Modo automático: CONTROLO (regista, não fala)' : 'Modo automático: A FALAR');
+      });
+    }
     iniciarVarrimento();
   }
 
@@ -486,9 +522,12 @@ class _PrincipalState extends State<Principal> {
   void anomaliaMagnetica() {
     final e = List<double>.from(entropia);
     entropia.clear();
-    final suspeito = DateTime.now().difference(ultimoMov).inMilliseconds < 1500;
+    final suspeito = DateTime.now().difference(ultimoMov).inMilliseconds < 1500 ||
+        DateTime.now().difference(ultimoGiro).inMilliseconds < 1500;
     ultimaAnomalia = DateTime.now();
+    origemAtual = usarDicionario && dicionario.isNotEmpty ? 'dicionário' : 'frases curtas (lista)';
     if (controlo) {
+      origemAtual = 'controlo';
       registar('magnetico', 'Anomalia magnética (controlo)', valor: e[2], suspeito: suspeito);
       return;
     }
@@ -504,6 +543,7 @@ class _PrincipalState extends State<Principal> {
       }
       if (incluirNomes && nomes.isNotEmpty && h % 5 == 0) {
         f = nomes[(h ~/ 5) % nomes.length]; // cerca de 1 em cada 5 é um nome
+        origemAtual = 'lista de nomes';
       } else {
         f = dicionario[h % dicionario.length];
       }
@@ -548,6 +588,9 @@ class _PrincipalState extends State<Principal> {
   void parar() {
     subMag?.cancel(); subMag = null;
     subAcc?.cancel(); subAcc = null;
+    subGiro?.cancel(); subGiro = null;
+    subBar?.cancel(); subBar = null;
+    timerCtl?.cancel(); timerCtl = null;
     timerBruto?.cancel(); timerBruto = null;
     timerBuffer?.cancel();
     buffer.clear();
@@ -572,6 +615,8 @@ class _PrincipalState extends State<Principal> {
       'limiar': limiar,
       'eventos': eventos.reversed.map((e) => e.toJson()).toList(),
       'amostras': amostras,
+      'segundosControlo': segControlo,
+      'segundosFala': segFala,
       'audio': audio,
     };
   }
@@ -676,6 +721,9 @@ class _PrincipalState extends State<Principal> {
   void dispose() {
     subMag?.cancel();
     subAcc?.cancel();
+    subGiro?.cancel();
+    subBar?.cancel();
+    timerCtl?.cancel();
     timerBruto?.cancel();
     tts.stop();
     stt.cancel();
@@ -985,6 +1033,17 @@ class _PrincipalState extends State<Principal> {
               TextButton(onPressed: () { aplicarVoz().then((_) => tts.speak('Estou a ouvir')); }, child: const Text('Testar voz')),
             ],
           ),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(10)),
+            child: Text(
+              'Campo: ${magUt.toStringAsFixed(1)} µT'
+              '${mag.pronta ? '  ·  z ${mag.z(magUt).toStringAsFixed(1)} (dispara a ${limiar.toStringAsFixed(1)})' : ''}\n'
+              'Movimento: ${mov.toStringAsFixed(2)}  ·  Giro: ${giro.toStringAsFixed(2)}'
+              '${pressao > 0 ? '  ·  ${pressao.toStringAsFixed(1)} hPa' : ''}',
+              style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
+            ),
+          ),
           GraficoCampo(
               pontos: grafico,
               media: mag.pronta ? mag.media : 0,
@@ -1082,6 +1141,12 @@ class _PrincipalState extends State<Principal> {
             onChanged: (v) => setState(() => controlo = v),
           ),
           SwitchListTile(
+            title: const Text('Controlo automático (1 min a falar, 1 min só a registar)'),
+            subtitle: const Text('Compara quantas anomalias há com e sem voz'),
+            value: controloAuto,
+            onChanged: aEscutar || aCalibrar ? null : (v) => setState(() => controloAuto = v),
+          ),
+          SwitchListTile(
             title: const Text('Ouvir e transcrever a minha voz'),
             value: aOuvir,
             onChanged: (v) => v ? comecarVoz() : pararVoz(),
@@ -1131,6 +1196,12 @@ class _PrincipalState extends State<Principal> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('${hora(e.t)} · ${e.tipo}${e.suspeito ? ' · telemóvel a mexer' : ''}',
                       style: const TextStyle(color: Colors.white38, fontSize: 12)),
+                  if (e.ctx != null)
+                    Text(
+                        'campo ${e.ctx!['campo_uT']} µT · z ${e.ctx!['z']} · mov ${e.ctx!['movimento']} · giro ${e.ctx!['giro']}'
+                        '${e.ctx!['pressao_hPa'] != null ? ' · ${e.ctx!['pressao_hPa']} hPa' : ''}'
+                        '${(e.ctx!['origem'] ?? '').toString().isNotEmpty ? ' · origem: ${e.ctx!['origem']}' : ''}',
+                        style: const TextStyle(color: Colors.white38, fontSize: 11)),
                   Text(e.texto,
                       style: TextStyle(color: e.tipo == 'voz' ? Colors.lightGreenAccent : Colors.white70)),
                   if (e.traducao != null)
