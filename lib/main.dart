@@ -65,6 +65,51 @@ const complementos = [
   'por ti', 'contigo', 'sem medo', 'em paz', 'em silêncio', 'na escuridão',
   'à janela', 'à porta', 'ao fundo', 'no escuro',
 ];
+
+// Verbos que servem a qualquer sujeito (coisas e pessoas)
+const verbosGerais = [
+  'protege', 'guarda', 'mostra', 'esconde', 'traz', 'leva', 'ilumina', 'guia',
+  'abre', 'fecha', 'segue', 'revela', 'acompanha', 'espera', 'vigia', 'aguarda',
+  'lembra', 'avisa', 'chama', 'encontra', 'liberta', 'salva',
+];
+// Verbos que não precisam de objeto (para complementos como "hoje", "em paz")
+const verbosLivres = [
+  'espera', 'vigia', 'aguarda', 'sussurra', 'chama', 'avisa', 'vive', 'fica',
+  'observa', 'escuta', 'lembra', 'segue', 'chega', 'volta', 'fala', 'canta',
+];
+const inanimados = {
+  'A casa', 'A luz', 'A sombra', 'O tempo', 'O vento', 'A noite', 'A porta',
+  'O fogo', 'A água', 'A terra', 'O céu', 'A lua', 'O sol', 'A estrela',
+  'A memória', 'O destino', 'O silêncio', 'O mar', 'A montanha', 'O caminho',
+};
+
+String contrair(String verbo, String comp) {
+  final m = RegExp(r'^(.*) (de|em|a|por)$').firstMatch(verbo);
+  if (m == null) return '$verbo $comp';
+  final prep = m.group(2)!;
+  const tab = {
+    'de|o': 'do', 'de|a': 'da', 'em|o': 'no', 'em|a': 'na',
+    'a|o': 'ao', 'a|a': 'à', 'por|o': 'pelo', 'por|a': 'pela',
+  };
+  final partes = comp.split(' ');
+  final r = tab['$prep|${partes.first}'];
+  if (r == null) return '$verbo $comp';
+  return '${m.group(1)} $r ${partes.skip(1).join(' ')}';
+}
+
+String fraseComSentido(int is_, int iv, int ic) {
+  final suj = sujeitos[is_];
+  final comp = complementos[ic];
+  final temArtigo = comp.startsWith('o ') || comp.startsWith('a ');
+  if (!temArtigo) {
+    return '$suj ${verbosLivres[iv % verbosLivres.length]} $comp';
+  }
+  final v = inanimados.contains(suj)
+      ? verbosGerais[iv % verbosGerais.length]
+      : verbos[iv % verbos.length];
+  return '$suj ${contrair(v, comp)}';
+}
+
 const filtros = ['Normal', 'Visão noturna', 'Raios-X', 'Térmico', 'UV'];
 
 ColorFilter? filtroCor(int i) {
@@ -442,9 +487,7 @@ class _PrincipalState extends State<Principal> {
         f = dicionario[h % dicionario.length];
       }
     } else {
-      f = '${sujeitos[indice(e[0], sujeitos.length)]} '
-          '${verbos[indice(e[1], verbos.length)]} '
-          '${complementos[indice(e[2], complementos.length)]}';
+      f = fraseComSentido(indice(e[0], sujeitos.length), indice(e[1], 1000000), indice(e[2], complementos.length));
     }
     if (!multi) {
       emitir(f, e[2], suspeito);
