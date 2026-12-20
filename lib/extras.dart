@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
@@ -281,4 +283,101 @@ class _SessoesPageState extends State<SessoesPage> {
       ],
     );
   }
+}
+
+
+// ---------------- Modo SLS: figuras de corpos detetadas pela câmara ----------------
+// Usa um modelo de IA de deteção de pessoas (ML Kit). Só desenha corpos que o
+// modelo reconhece na imagem; não deteta espíritos.
+typedef Figura = Map<PoseLandmarkType, Offset>;
+
+class DetetorFiguras {
+  final _det = PoseDetector(options: PoseDetectorOptions(mode: PoseDetectionMode.stream));
+  bool _ocupado = false;
+
+  Future<List<Figura>?> detetar(CameraImage img, CameraDescription cam) async {
+    if (_ocupado) return null;
+    _ocupado = true;
+    try {
+      final rot = InputImageRotationValue.fromRawValue(cam.sensorOrientation);
+      final fmt = InputImageFormatValue.fromRawValue(img.format.raw);
+      if (rot == null || fmt != InputImageFormat.nv21 || img.planes.isEmpty) return null;
+      final pl = img.planes.first;
+      final input = InputImage.fromBytes(
+        bytes: pl.bytes,
+        metadata: InputImageMetadata(
+          size: Size(img.width.toDouble(), img.height.toDouble()),
+          rotation: rot,
+          format: fmt,
+          bytesPerRow: pl.bytesPerRow,
+        ),
+      );
+      final girado = rot == InputImageRotation.rotation90deg || rot == InputImageRotation.rotation270deg;
+      final w = (girado ? img.height : img.width).toDouble();
+      final h = (girado ? img.width : img.height).toDouble();
+      final poses = await _det.processImage(input);
+      final out = <Figura>[];
+      for (final p in poses) {
+        final f = <PoseLandmarkType, Offset>{};
+        p.landmarks.forEach((k, v) {
+          if (v.likelihood > 0.5) f[k] = Offset(v.x / w, v.y / h);
+        });
+        if (f.length >= 6) out.add(f);
+      }
+      return out;
+    } catch (_) {
+      return null;
+    } finally {
+      _ocupado = false;
+    }
+  }
+
+  void libertar() { _det.close(); }
+}
+
+class SlsPintor extends CustomPainter {
+  final List<Figura> figuras;
+  SlsPintor(this.figuras);
+  static const ossos = [
+    [PoseLandmarkType.leftShoulder, PoseLandmarkType.rightShoulder],
+    [PoseLandmarkType.leftShoulder, PoseLandmarkType.leftElbow],
+    [PoseLandmarkType.leftElbow, PoseLandmarkType.leftWrist],
+    [PoseLandmarkType.rightShoulder, PoseLandmarkType.rightElbow],
+    [PoseLandmarkType.rightElbow, PoseLandmarkType.rightWrist],
+    [PoseLandmarkType.leftShoulder, PoseLandmarkType.leftHip],
+    [PoseLandmarkType.rightShoulder, PoseLandmarkType.rightHip],
+    [PoseLandmarkType.leftHip, PoseLandmarkType.rightHip],
+    [PoseLandmarkType.leftHip, PoseLandmarkType.leftKnee],
+    [PoseLandmarkType.leftKnee, PoseLandmarkType.leftAnkle],
+    [PoseLandmarkType.rightHip, PoseLandmarkType.rightKnee],
+    [PoseLandmarkType.rightKnee, PoseLandmarkType.rightAnkle],
+  ];
+  @override
+  void paint(Canvas c, Size s) {
+    final ponto = Paint()..color = Colors.white.withOpacity(0.22);
+    for (double y = 6; y < s.height; y += 14) {
+      for (double x = 6; x < s.width; x += 14) {
+        c.drawCircle(Offset(x, y), 0.9, ponto);
+      }
+    }
+    final linha = Paint()
+      ..color = Colors.lightGreenAccent
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    Offset o(Offset n) => Offset(n.dx * s.width, n.dy * s.height);
+    for (final f in figuras) {
+      for (final b in ossos) {
+        final a = f[b[0]], d = f[b[1]];
+        if (a != null && d != null) c.drawLine(o(a), o(d), linha);
+      }
+      final nariz = f[PoseLandmarkType.nose];
+      if (nariz != null) {
+        c.drawCircle(o(nariz), 14, linha..style = PaintingStyle.stroke);
+        linha.style = PaintingStyle.fill;
+      }
+      for (final v in f.values) { c.drawCircle(o(v), 3.5, linha); }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant SlsPintor o) => true;
 }
