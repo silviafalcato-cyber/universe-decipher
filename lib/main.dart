@@ -442,7 +442,7 @@ class _PrincipalState extends State<Principal> {
     }
     setState(() { aCalibrar = true; estado = 'A medir o ambiente (8 s)... deixa o telemóvel imóvel'; });
 
-    subMag = magnetometerEventStream().listen(
+    subMag = magnetometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen(
       (e) => aoMagnetico(sqrt(e.x * e.x + e.y * e.y + e.z * e.z)),
       onError: (_) {
         parar();
@@ -509,7 +509,7 @@ class _PrincipalState extends State<Principal> {
     if (!aEscutar || !mag.pronta) return;
     if (mag.z(v) < limiar) return;
     entropia.add(v);
-    if (entropia.length >= 3) anomaliaMagnetica();
+    if (entropia.length >= 15) anomaliaMagnetica(); // 15 leituras a 50 Hz = 0,3 s fora do normal
   }
 
   void aoMovimento(double v) {
@@ -528,7 +528,7 @@ class _PrincipalState extends State<Principal> {
     origemAtual = usarDicionario && dicionario.isNotEmpty ? 'dicionário' : 'frases curtas (lista)';
     if (controlo) {
       origemAtual = 'controlo';
-      registar('magnetico', 'Anomalia magnética (controlo)', valor: e[2], suspeito: suspeito);
+      registar('magnetico', 'Anomalia magnética (controlo)', valor: e.last, suspeito: suspeito);
       return;
     }
     final multi = usarDicionario && dicionario.isNotEmpty && palavrasPorFrase > 1;
@@ -548,17 +548,17 @@ class _PrincipalState extends State<Principal> {
         f = dicionario[h % dicionario.length];
       }
     } else {
-      f = fraseComSentido(indice(e[0], sujeitos.length), indice(e[1], 1000000), indice(e[2], complementos.length));
+      f = fraseComSentido(indice(e[0], sujeitos.length), indice(e[e.length ~/ 2], 1000000), indice(e.last, complementos.length));
     }
     if (!multi) {
-      emitir(f, e[2], suspeito);
+      emitir(f, e.last, suspeito);
       return;
     }
     // várias palavras: junta-as numa frase quando chegam todas, ou passados 8 s
     ultimaPalavra = DateTime.now();
     buffer.add(f);
     bufSuspeito = bufSuspeito || suspeito;
-    bufValor = e[2];
+    bufValor = e.last;
     timerBuffer?.cancel();
     if (buffer.length >= palavrasPorFrase) {
       emitirBuffer();
