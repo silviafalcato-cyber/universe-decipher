@@ -1,0 +1,77 @@
+name: Teste emulador
+
+on:
+  push:
+    branches: [sls-test]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Criar a parte Android do projeto
+        run: flutter create --platforms=android --project-name universe_decipher --org pt.codigosdaalma .
+
+      - name: Permissoes e servicos de voz no Android
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i '0,/<application/s|<application|<uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.CAMERA"/><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.BLUETOOTH"/><uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/><application|' $M
+          sed -i 's|<application|<application android:usesCleartextTraffic="true"|' $M
+          if grep -q "<queries>" $M; then
+            sed -i 's|<queries>|<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent><intent><action android:name="android.speech.RecognitionService"/></intent>|' $M
+          else
+            sed -i 's|</manifest>|<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent><intent><action android:name="android.speech.RecognitionService"/></intent></queries></manifest>|' $M
+          fi
+          cat $M
+
+      - name: Desligar a analise lint (bug do plugin da camara)
+        run: |
+          F=android/build.gradle.kts
+          [ -f "$F" ] || F=android/build.gradle
+          cat >> "$F" << 'EOT'
+
+          subprojects {
+              tasks.configureEach {
+                  if (name.startsWith("lintVital") || name.startsWith("lintAnalyze")) {
+                      enabled = false
+                  }
+              }
+          }
+          EOT
+          tail -12 "$F"
+
+      - run: flutter pub get
+
+      - name: Compilar APK x64
+        run: flutter build apk --release --target-platform android-x64
+
+      - name: Ativar KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Correr no emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: bash .github/emu.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logcat
+          path: logcat.txt
