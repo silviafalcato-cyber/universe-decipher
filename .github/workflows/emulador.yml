@@ -54,7 +54,7 @@ jobs:
       - run: flutter pub get
 
       - name: Compilar APK x64
-        run: flutter build apk --release --target-platform android-x64
+        run: flutter build apk --release --no-shrink --target-platform android-x64
 
       - name: Ativar KVM
         run: |
