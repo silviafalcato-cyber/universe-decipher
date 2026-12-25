@@ -50,10 +50,41 @@ jobs:
           EOT
           tail -12 "$F"
 
+      - name: Desligar minificacao R8 (partia o ML Kit)
+        run: |
+          F=android/app/build.gradle.kts
+          if [ -f "$F" ]; then
+            cat >> "$F" << 'EOT'
+
+          android {
+              buildTypes {
+                  getByName("release") {
+                      isMinifyEnabled = false
+                      isShrinkResources = false
+                  }
+              }
+          }
+          EOT
+          else
+            F=android/app/build.gradle
+            cat >> "$F" << 'EOT'
+
+          android {
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      shrinkResources false
+                  }
+              }
+          }
+          EOT
+          fi
+          tail -14 "$F"
+
       - run: flutter pub get
 
       - name: Compilar APK
-        run: flutter build apk --release
+        run: flutter build apk --release --no-shrink
 
       - uses: actions/upload-artifact@v4
         with:
