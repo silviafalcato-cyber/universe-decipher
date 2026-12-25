@@ -9,3 +9,7 @@ adb shell pidof pt.codigosdaalma.universe_decipher > pid.txt || echo "SEM PROCES
 adb logcat -d > logcat.txt
 echo "=== PID ===" >> logcat.txt
 cat pid.txt >> logcat.txt
+echo "######## INICIO DIAGNOSTICO ########"
+cat pid.txt
+grep -nE "AndroidRuntime|FATAL|F DEBUG|signal [0-9]+|UnsatisfiedLink|Exception|flutter|mlkit|MlKit|Process .* has died|crash" logcat.txt | head -80
+echo "######## FIM DIAGNOSTICO ########"
