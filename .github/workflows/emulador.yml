@@ -2,7 +2,7 @@ name: Teste emulador
 
 on:
   push:
-    branches: [sls-test]
+    branches: [main, sls-test]
   workflow_dispatch:
 
 jobs:
