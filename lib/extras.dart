@@ -220,6 +220,7 @@ String relatorioTexto(Map<String, dynamic> s) {
     if (v is num) b.write('  (campo ${v.toStringAsFixed(2)})');
     final cx = m['ctx'];
     if (cx is Map) b.write('  [z ${cx['z']}, mov ${cx['movimento']}, giro ${cx['giro']}, origem ${cx['origem']}]');
+    if (cx is Map && cx['foto'] != null) b.write('  <com foto>');
     if (m['suspeito'] == true) b.write('  <telemovel a mexer>');
     if (m['traducao'] != null) b.write('  -> ${m['traducao']}');
     b.writeln();
@@ -301,6 +302,13 @@ class _SessoesPageState extends State<SessoesPage> {
         for (final e in ev.take(200))
           ListTile(
             dense: true,
+            leading: (e['ctx'] is Map && (e['ctx'] as Map)['foto'] != null && File((e['ctx'] as Map)['foto'].toString()).existsSync())
+                ? GestureDetector(
+                    onTap: () => showDialog(
+                        context: context,
+                        builder: (_) => Dialog(child: Image.file(File((e['ctx'] as Map)['foto'].toString())))),
+                    child: Image.file(File((e['ctx'] as Map)['foto'].toString()), width: 44, height: 44, fit: BoxFit.cover))
+                : null,
             title: Text(e['texto'].toString()),
             subtitle: Text('${_hhmmss(e['t'].toString())} · ${e['tipo']}${e['suspeito'] == true ? ' · telemóvel a mexer' : ''}'),
           ),
@@ -404,4 +412,30 @@ class SlsPintor extends CustomPainter {
   }
   @override
   bool shouldRepaint(covariant SlsPintor o) => true;
+}
+
+
+// ---------------- Mapa de mudanças da câmara ----------------
+// diffs: mudança de luminosidade de cada célula face ao ambiente medido (já sem a
+// variação global da exposição automática). Células: cols x lins (já na orientação do ecrã).
+class MapaMudancas extends CustomPainter {
+  final List<double> diffs;
+  final int cols, lins;
+  MapaMudancas(this.diffs, this.cols, this.lins);
+  @override
+  void paint(Canvas c, Size s) {
+    if (diffs.length != cols * lins) return;
+    final cw = s.width / cols, ch = s.height / lins;
+    for (var j = 0; j < lins; j++) {
+      for (var i = 0; i < cols; i++) {
+        final d = diffs[j * cols + i];
+        final a = (d.abs() / 60).clamp(0.0, 1.0);
+        if (d.abs() < 14) continue; // abaixo disto é ruído
+        final cor = (d > 0 ? Colors.orangeAccent : Colors.lightBlueAccent).withOpacity(0.15 + 0.5 * a);
+        c.drawRect(Rect.fromLTWH(i * cw, j * ch, cw, ch), Paint()..color = cor);
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant MapaMudancas o) => true;
 }

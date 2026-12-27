@@ -11,7 +11,9 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+import 'package:path_provider/path_provider.dart';
 import 'extras.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 void main() => runApp(const UniverseDecipherApp());
 
@@ -308,6 +310,28 @@ class _PrincipalState extends State<Principal> {
   final grafico = <double>[];
   final gravador = Gravador();
   final detetor = DetetorFiguras();
+  bool mapaLigado = false;
+  bool fotoAuto = true;
+  List<double> mapaDiffs = [];
+  List<double>? baseCelulas;
+  final _somaBase = List<double>.filled(16 * 12, 0);
+  int _nBase = 0;
+  DateTime ultFoto = DateTime(2000);
+
+  Future<void> fotografar(Ev e) async {
+    final c = cam;
+    if (!fotoAuto || c == null || !c.value.isInitialized) return;
+    if (DateTime.now().difference(ultFoto).inSeconds < 5) return;
+    ultFoto = DateTime.now();
+    try {
+      final f = await c.takePicture();
+      final dir = await getApplicationDocumentsDirectory();
+      final destino = '${dir.path}/foto_${e.id}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      await f.saveTo(destino);
+      e.ctx?['foto'] = destino;
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
   List<Figura> figuras = [];
   bool slsLigado = false;
   DateTime ultPose = DateTime.fromMillisecondsSinceEpoch(0);
@@ -423,6 +447,7 @@ class _PrincipalState extends State<Principal> {
       eventos.insert(0, e);
       if (eventos.length > 500) eventos.removeLast();
     });
+    if (tipo == 'magnetico' && camLigada) fotografar(e);
     return e;
   }
 
@@ -437,6 +462,7 @@ class _PrincipalState extends State<Principal> {
 
     mag.reset(); acc.reset(); entropia.clear(); bruto.clear(); grafico.clear();
     inicioSessao = DateTime.now();
+    try { WakelockPlus.enable(); } catch (_) {}
     if (gravarAudio) {
       final ok = await gravador.iniciar().timeout(const Duration(seconds: 5), onTimeout: () => false);
       if (!ok && mounted) {
@@ -602,6 +628,7 @@ class _PrincipalState extends State<Principal> {
     tts.stop();
     pararVoz();
     guardarSessaoAtual();
+    try { WakelockPlus.disable(); } catch (_) {}
     if (!mounted) return;
     setState(() { aCalibrar = false; aEscutar = false; estado = 'Parado'; });
   }
@@ -817,6 +844,8 @@ class _PrincipalState extends State<Principal> {
       await c.initialize();
       imgBase.reset();
       gradeAnterior = null;
+      baseCelulas = null; _nBase = 0; mapaDiffs = [];
+      for (var i = 0; i < _somaBase.length; i++) { _somaBase[i] = 0; }
       await c.startImageStream(aoFrame);
       if (!mounted) { await c.dispose(); return; }
       setState(() { cam = c; camLigada = true; });
@@ -886,6 +915,25 @@ class _PrincipalState extends State<Principal> {
         grade[j * gx + i] = l;
       }
     }
+    // Mapa de mudanças: compara cada célula com o ambiente medido nas primeiras imagens
+    if (baseCelulas == null) {
+      for (var i = 0; i < grade.length; i++) { _somaBase[i] += grade[i]; }
+      _nBase++;
+      if (_nBase >= 20) baseCelulas = [for (final s in _somaBase) s / _nBase];
+    } else if (mapaLigado) {
+      final bc = baseCelulas!;
+      var media = 0.0;
+      for (var i = 0; i < grade.length; i++) { media += grade[i] - bc[i]; }
+      media /= grade.length; // tira a variação global (exposição automática)
+      // roda 90° para a orientação do ecrã (câmara traseira): 12 colunas x 16 linhas
+      final out = List<double>.filled(grade.length, 0);
+      for (var j = 0; j < gy; j++) {
+        for (var i = 0; i < gx; i++) {
+          out[i * gy + (gy - 1 - j)] = grade[j * gx + i] - bc[j * gx + i] - media;
+        }
+      }
+      mapaDiffs = out;
+    }
     final ant = gradeAnterior;
     gradeAnterior = grade;
     if (ant == null) return;
@@ -932,6 +980,7 @@ class _PrincipalState extends State<Principal> {
           aspectRatio: 1 / c.value.aspectRatio,
           child: Stack(fit: StackFit.expand, children: [
             prev,
+            if (mapaLigado && mapaDiffs.isNotEmpty) CustomPaint(painter: MapaMudancas(mapaDiffs, 12, 16)),
             if (slsLigado) CustomPaint(painter: SlsPintor(figuras)),
             Positioned(left: 8, top: 8,
                 child: etiqueta('${magUt.toStringAsFixed(1)} µT · imagem ${movImg.toStringAsFixed(1)}')),
@@ -953,6 +1002,20 @@ class _PrincipalState extends State<Principal> {
             },
           ),
       ]),
+      SwitchListTile(
+        dense: true,
+        title: const Text('Mapa de mudanças'),
+        subtitle: const Text('Laranja: ficou mais claro · Azul: ficou mais escuro, face ao ambiente medido ao ligar a câmara'),
+        value: mapaLigado,
+        onChanged: (v) => setState(() => mapaLigado = v),
+      ),
+      SwitchListTile(
+        dense: true,
+        title: const Text('Foto automática quando sai uma palavra'),
+        subtitle: const Text('Guarda a imagem junto ao relatório'),
+        value: fotoAuto,
+        onChanged: (v) => setState(() => fotoAuto = v),
+      ),
       SwitchListTile(
         dense: true,
         title: const Text('Modo SLS (figuras)'),
